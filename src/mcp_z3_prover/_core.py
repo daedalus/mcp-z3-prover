@@ -1,3 +1,5 @@
+import ast
+import operator
 from dataclasses import dataclass, field
 from typing import Any, Dict
 
@@ -68,8 +70,45 @@ def parse_expression(expr: str) -> Any:
             expr = expr.replace(const_ref, f"_const_map['{const_ref}']")
 
     local_vars = {"_var_map": session.variables, "_const_map": session.constants}
-    result = eval(expr, {"__builtins__": {}}, local_vars)
-    return result
+    # No eval: an empty __builtins__ does not stop code such as ().__class__.__base__...
+    # Only arithmetic, one comparison, numbers and the variable and constant maps are evaluated.
+    return _evaluate(ast.parse(expr, mode="eval"), local_vars)
+
+
+_BINARY_OPS = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod, ast.Pow: operator.pow,
+    ast.BitAnd: operator.and_, ast.BitOr: operator.or_, ast.BitXor: operator.xor,
+    ast.LShift: operator.lshift, ast.RShift: operator.rshift,
+}
+_UNARY_OPS = {ast.USub: operator.neg, ast.UAdd: operator.pos, ast.Invert: operator.invert}
+_COMPARE_OPS = {
+    ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge,
+    ast.Eq: operator.eq, ast.NotEq: operator.ne,
+}
+
+
+def _evaluate(node: ast.AST, names: Dict[str, Any]) -> Any:
+    """Evaluate a parsed expression: arithmetic, one comparison, numbers and _var_map/_const_map lookups."""
+    if isinstance(node, ast.Expression):
+        return _evaluate(node.body, names)
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float, bool):
+        return node.value
+    if isinstance(node, ast.BinOp) and type(node.op) in _BINARY_OPS:
+        return _BINARY_OPS[type(node.op)](_evaluate(node.left, names), _evaluate(node.right, names))
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPS:
+        return _UNARY_OPS[type(node.op)](_evaluate(node.operand, names))
+    if isinstance(node, ast.Compare) and len(node.ops) == 1 and type(node.ops[0]) in _COMPARE_OPS:
+        return _COMPARE_OPS[type(node.ops[0])](_evaluate(node.left, names), _evaluate(node.comparators[0], names))
+    if (
+        isinstance(node, ast.Subscript)
+        and isinstance(node.value, ast.Name)
+        and node.value.id in names
+        and isinstance(node.slice, ast.Constant)
+        and isinstance(node.slice.value, str)
+    ):
+        return names[node.value.id][node.slice.value]
+    raise ValueError(f"Unsupported syntax in expression: {type(node).__name__}")
 
 
 @mcp.tool
