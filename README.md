@@ -1,5 +1,7 @@
 # mcp-z3-prover
 
+I, Darío Clavijo can only take credit for prompting several LLMs to make this piece of work.
+
 > MCP server exposing Z3 solver API
 
 [![PyPI](https://img.shields.io/pypi/v/mcp-z3-prover.svg)](https://pypi.org/project/mcp-z3-prover/)
